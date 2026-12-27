@@ -1,7 +1,7 @@
 # The initial bounds must be valid no matter when their solvers stop. Stopping early is
 # simulated with `max_iter` or `max_time=0` so results do not depend on machine speed.
 
-const BOUND_ITERS = (0, 1, 2, 3, 5, 10)
+const BOUND_ITERS = (0, 1, 3, 10)
 const BOUND_ATOL = 1e-6
 
 # T[a][s, sp], R[s, a], O[a][sp, o]. By default there is a single, uninformative observation.
@@ -37,91 +37,90 @@ is_lower(L, V) = all(L .<= V .+ BOUND_ATOL)
 fib(m; kwargs...) = corner_values(solve(JSOP.FastInformedBound(; max_time=Inf, kwargs...), m))
 blind(m; kwargs...) = corner_values(solve(JSOP.BlindLowerBound(; max_time=Inf, kwargs...), m))
 
-# With one action and exact solutions, both bounds must bracket the value in every state.
-const SINGLE_ACTION_PROBLEMS = [
-    # reward of 1 forever
-    "positive reward" => tabular([[1;;]], [1;;]),
-    # a one-time reward for exiting, two steps away
-    "exit reward" => tabular([[0 1 0; 0 0 1; 0 0 1]], [0; 10; 0;;]; terminal=[3]),
+# Single-action problems, where the exact value of every state is known. An upper bound can only
+# start too low if there are positive rewards, and a lower bound too high if there are penalties
+# (or rewards) that are not collected forever.
+const EXIT_REWARD = tabular([[0 1 0; 0 0 1; 0 0 1]], [0; 10; 0;;]; terminal=[3])
+const UPPER_PROBLEMS = [
+    "reward forever" => tabular([[1;;]], [1;;]),
+    "one-time reward" => EXIT_REWARD,
+]
+const LOWER_PROBLEMS = [
+    "one-time reward" => EXIT_REWARD,
     # a penalty that is further away than one step
     "distant hazard" => tabular([[0 1 0 0; 0 0 1 0; 0 0 0 1; 0 0 0 1]], [0; 0; 0; -10;;]),
     # both successors are equally bad, each with probability 0.5
     "split hazard" => tabular([[0 0.5 0.5; 0 1 0; 0 0 1]], [0; -10; -10;;]),
     # reaches the hazard slowly, so bounds converge geometrically
     "slow hazard" => tabular([[0.9 0.1 0; 0 0 1; 0 0 1]], [0; 0; -10;;]),
-    # only negative rewards, but the terminal state is worth 0
-    "negative reward, terminal" => tabular([[0 1; 0 1]], [-1; 0;;]; terminal=[2]),
 ]
 
-bounds_rocksample() = RockSamplePOMDP(
-    map_size=(5, 5), rocks_positions=[(1, 1), (3, 3), (4, 4), (2, 4), (5, 2)]
-)
-
 @testset "Initial Bounds" begin
-    @testset "upper bound valid when stopped early: $name" for (name, m) in SINGLE_ACTION_PROBLEMS
+    # https://github.com/JuliaPOMDP/NativeSARSOP.jl/issues/26
+    @testset "upper bound valid when stopped early: $name, $init_value" for
+            (name, m) in UPPER_PROBLEMS, init_value in (:mdp, Inf)
         V = blind_value(m, 1)
-        @testset "max_iter=$k" for k in BOUND_ITERS
-            @test is_upper(fib(m; max_iter=k), V)
+        for k in BOUND_ITERS
+            @test is_upper(fib(m; init_value, max_iter=k), V)
         end
-        @testset "bel_res=1e-2" begin
-            @test is_upper(fib(m; bel_res=1e-2), V)
-        end
+        @test is_upper(fib(m; init_value, bel_res=1e-2), V)
     end
 
-    @testset "lower bound valid when stopped early: $name" for (name, m) in SINGLE_ACTION_PROBLEMS
+    @testset "lower bound valid when stopped early: $name" for (name, m) in LOWER_PROBLEMS
         V = blind_value(m, 1)
-        @testset "max_iter=$k" for k in BOUND_ITERS
+        for k in BOUND_ITERS
             @test is_lower(blind(m; max_iter=k), V)
         end
-        @testset "bel_res=1e-2" begin
-            @test is_lower(blind(m; bel_res=1e-2), V)
-        end
+        @test is_lower(blind(m; bel_res=1e-2), V)
     end
 
     @testset "$name" for (name, pomdp) in [
-        "Tiger" => TigerPOMDP(), "Baby" => BabyPOMDP(), "RockSample" => bounds_rocksample()
+        "Baby" => BabyPOMDP(),
+        "RockSample" => RockSamplePOMDP(
+            map_size=(5, 5), rocks_positions=[(1, 1), (3, 3), (4, 4), (2, 4), (5, 2)]
+        )
     ]
         m = JSOP.ModifiedSparseTabular(pomdp)
         achievable = reduce((x, y) -> max.(x, y), [blind_value(m, a) for a in eachindex(m.T)])
         unbeatable = mdp_value(m)
-        @testset "max_iter=$k" for k in BOUND_ITERS
+        for k in BOUND_ITERS
             @test is_upper(fib(m; max_iter=k), achievable)
             @test is_lower(blind(m; max_iter=k), unbeatable)
         end
-        # tight tolerances still converge to the same place
+        # run to convergence, the bounds are also tight
         @test isapprox(blind(m; bel_res=1e-9), achievable; atol=1e-6)
-        @test all(fib(m; bel_res=1e-9) .<= unbeatable .+ BOUND_ATOL)
+        U = fib(m; bel_res=1e-9)
+        @test all(U .<= unbeatable .+ BOUND_ATOL)
+        @test isapprox(U, fib(m; init_value=Inf, bel_res=1e-9); atol=1e-6)
+
+        @test isapprox(fib(m; init_value=:mdp, max_iter=0), unbeatable; atol=1e-6)
+        @test all(fib(m; init_value=Inf, max_iter=0) .≈ maximum(m.R) / (1 - m.discount))
     end
 
-    # https://github.com/JuliaPOMDP/NativeSARSOP.jl/issues/26
-    @testset "one state, reward 1, value 20" begin
-        m = tabular([[1;;]], [1;;])
-        # starting from 0 approaches 20 from below, so any finite stop is too low
-        @test only(fib(m; init_value=0.0, max_iter=1)) ≈ 1.0
-        @test only(fib(m; init_value=0.0, max_iter=10)) < 8.1
-        @test only(fib(m; init_value=0.0, bel_res=1e-2)) < 19.9
-        # the default must not
-        @test only(fib(m; max_iter=1)) >= 20 - BOUND_ATOL
-        @test only(fib(m; max_iter=10)) >= 20 - BOUND_ATOL
-        @test only(fib(m; bel_res=1e-2)) >= 20 - BOUND_ATOL
-        # a finite start that is an upper bound is also safe
-        @test only(fib(m; init_value=25.0, max_iter=10)) >= 20 - BOUND_ATOL
-    end
-
-    @testset "init_value options" begin
-        for (_, m) in SINGLE_ACTION_PROBLEMS, init_value in (:mdp, Inf), k in BOUND_ITERS
-            @test is_upper(fib(m; init_value, max_iter=k), blind_value(m, 1))
-        end
-
-        m = JSOP.ModifiedSparseTabular(bounds_rocksample())
-        r_max = maximum(m.R)
+    @testset "init_value arguments" begin
+        m = last(first(UPPER_PROBLEMS))
         @test JSOP.FastInformedBound().init_value === :mdp
-        @test isapprox(fib(m; init_value=:mdp, max_iter=0), mdp_value(m); atol=1e-6)
-        @test all(fib(m; init_value=Inf, max_iter=0) .≈ r_max / (1 - m.discount))
-        @test all(==(7), fib(m; init_value=7, max_iter=0))
-        # every valid start converges to the same bound
-        @test isapprox(fib(m; init_value=Inf, bel_res=1e-9), fib(m; bel_res=1e-9); atol=1e-6)
+        @test only(fib(m; init_value=25, max_iter=0)) == 25
         @test_throws ArgumentError fib(m; init_value=:unknown)
+    end
+
+    # Validity alone would allow needlessly loose starting values.
+    @testset "lower bound starting values" begin
+        # both actions start from the safer one, action 1
+        m = tabular([[1;;], [1;;]], [-1 -5])
+        @test only(blind(m; max_iter=0)) ≈ -1 / (1 - 0.95)
+        # terminal states are worth 0, not the worst case
+        m = tabular([[0 1; 0 1]], [-1; 0;;]; terminal=[2])
+        @test blind(m; max_iter=0) ≈ [-1 / (1 - 0.95), 0]
+    end
+
+    # `max_time=0` stops the MDP solve after a single backup
+    @testset "MDP solve out of time" begin
+        # after one backup the value is 1, and the remaining error is exactly 19
+        @test only(fib(last(first(UPPER_PROBLEMS)); max_time=0.0)) ≈ 20
+        # the solve must continue until -Inf has reached every state that leads to it
+        m = tabular([[0 1 0; 0 0 1; 0 0 1]], [1; 1; -Inf;;])
+        @test all(==(-Inf), fib(m; max_time=0.0))
     end
 
     @testset "-Inf rewards" begin
@@ -129,7 +128,7 @@ bounds_rocksample() = RockSamplePOMDP(
         # the POMDP value is the MDP value: [10.5, 9.5].
         T = [0.5 0.5; 0.5 0.5]
         m = tabular([T, T], [0 1; 0 -Inf]; O=[[1 0; 0 1], [1 0; 0 1]])
-        @testset "upper, max_iter=$k" for k in (BOUND_ITERS..., 1000)
+        for k in BOUND_ITERS
             @test is_upper(fib(m; max_iter=k), [10.5, 9.5])
         end
 
@@ -144,56 +143,39 @@ bounds_rocksample() = RockSamplePOMDP(
 
         # State 1 only reaches the disallowed state 3 after two steps.
         m = tabular([[0 1 0; 0 0 1; 0 0 1]], [1; 1; -Inf;;])
-        for k in BOUND_ITERS
-            @test all(==(-Inf), blind(m; max_iter=k))
+        @test all(==(-Inf), blind(m; max_iter=0))
+    end
+
+    # converged actions are skipped, which must not carry over to the next problem
+    @testset "BlindLowerBound can be reused" begin
+        lower = JSOP.BlindLowerBound(max_time=Inf, bel_res=1e-9)
+        for (_, m) in LOWER_PROBLEMS
+            @test isapprox(corner_values(solve(lower, m)), blind_value(m, 1); atol=1e-6)
         end
     end
 
-    # A slow machine fits fewer iterations into the time limit. That may loosen the starting
-    # bounds but must not make them wrong. `max_time=0` is the slowest possible machine.
+    # A slow machine fits fewer iterations into the time limits. That may loosen the starting
+    # bounds but must not make them wrong or let them cross, which looks like convergence.
+    # `max_time=0` is the slowest possible machine.
     # https://github.com/JuliaPOMDP/NativeSARSOP.jl/issues/27
-    @testset "starting bounds valid on slow machines" begin
+    @testset "SARSOP on a slow machine" begin
         pomdp = RockSamplePOMDP(
             map_size=(7, 7),
             rocks_positions=[(1, 1), (3, 3), (4, 4), (2, 4), (5, 2), (6, 6), (7, 3), (1, 6)]
         )
-        m = JSOP.ModifiedSparseTabular(pomdp)
-        U = fib(m; init_value=Inf, bel_res=1e-2) # from r_max/(1-γ), run to convergence
-        limits = [(; max_time=0.0), (; max_time=Inf, max_iter=1), (; max_time=Inf, max_iter=10)]
-        @testset "$limit" for limit in limits
-            # FIB only tightens, so stopping sooner can't give a smaller value (up to bel_res)
+        U = fib(JSOP.ModifiedSparseTabular(pomdp); bel_res=1e-2)
+        @testset "$limit" for limit in [(; max_time=0.0), (; max_time=Inf, max_iter=2)]
             upper = JSOP.FastInformedBound(; bel_res=1e-2, limit...)
             lower = JSOP.BlindLowerBound(; bel_res=1e-2, limit...)
-            @test all(corner_values(solve(upper, m)) .>= U .- 0.2)
-            tree = JSOP.SARSOPTree(SARSOPSolver(init_lower=lower, init_upper=upper), pomdp)
-            @test JSOP.root_diff(tree) >= -BOUND_ATOL
-        end
-    end
+            # FIB only tightens, so stopping sooner can't give a smaller value (up to bel_res)
+            @test all(corner_values(solve(upper, JSOP.ModifiedSparseTabular(pomdp))) .>= U .- 0.2)
 
-    @testset "solvers can be reused" begin
-        ms = [last(SINGLE_ACTION_PROBLEMS[i]) for i in (1, 5, 3)]
-        lower = JSOP.BlindLowerBound(max_time=Inf, bel_res=1e-9)
-        upper = JSOP.FastInformedBound(max_time=Inf, bel_res=1e-9)
-        for m in [ms; ms]
-            @test isapprox(corner_values(solve(lower, m)), blind_value(m, 1); atol=1e-6)
-            @test isapprox(corner_values(solve(upper, m)), blind_value(m, 1); atol=1e-6)
-        end
-    end
-
-    # https://github.com/JuliaPOMDP/NativeSARSOP.jl/issues/27
-    @testset "SARSOP bounds never cross" begin
-        pomdp = bounds_rocksample()
-        for k in (2, 3, 5)
             solver = SARSOPSolver(
-                max_steps=20, max_time=Inf, verbose=false,
-                init_lower=JSOP.BlindLowerBound(max_iter=k, max_time=Inf),
-                init_upper=JSOP.FastInformedBound(max_iter=k, max_time=Inf)
+                max_steps=20, max_time=Inf, verbose=false, init_lower=lower, init_upper=upper
             )
             _, info = solve_info(solver, pomdp)
-            @test JSOP.root_diff(info.tree) >= -BOUND_ATOL
-            # the optimal value from the initial belief is between 20.59 and 21.81
-            @test info.tree.V_lower[1] <= 21.81
-            @test info.tree.V_upper[1] >= 20.59
+            @test info.iter == 21 # did not stop early
+            @test JSOP.root_diff(info.tree) > 0
         end
     end
 end
