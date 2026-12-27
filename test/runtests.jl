@@ -23,6 +23,8 @@ end
 
 include("sparse.jl")
 
+include("bounds.jl")
+
 include("sample.jl")
 
 include("updater.jl")
