@@ -167,6 +167,55 @@ end
         @test checked(tree) == 2
     end
 
+    @testset "corner vectors" begin
+        # The only active belief is the root [0.5, 0.5]
+        function survivors(αs...)
+            tree = tree_with(αs...)
+            JSOP.prune_strictly_dominated!(tree)
+            JSOP.prune_alpha!(tree, 0.1)
+            @test checked(tree) == length(tree.Γ)
+            return ids(tree)
+        end
+
+        # The best vector at each corner is kept, but not one that is best nowhere
+        @test survivors((4, 4), (5, 0), (0, 5), (4.5, 1)) == [1, 2, 3]
+
+        # One vector can be the best at both a corner and an active belief
+        @test survivors((5, 4), (4.5, 0), (0, 5)) == [1, 3]
+
+        # Ties go to a vector that is already kept, in either order
+        @test JSOP.mark_corner_vectors!(BitVector([0, 1]), [[5, 0], [5, 4]]) == [0, 1]
+        @test JSOP.mark_corner_vectors!(BitVector([1, 0]), [[5, 4], [5, 0]]) == [1, 0]
+        # Tied vectors that are not kept yet add only one vector
+        @test count(JSOP.mark_corner_vectors!(falses(3), [[5, 5], [5, 5], [5, 5]])) == 1
+    end
+
+    @testset "pruning never lowers corner values" begin
+        corner_values(tree) = [maximum(α[s] for α in tree.Γ) for s in states(tree)]
+        # Without corner protection, pruning loses corner values in both of these
+        rocksample = RockSamplePOMDP(map_size=(4, 4), rocks_positions=[(4, 4), (2, 4), (4, 3)])
+        for pomdp in (BabyPOMDP(), rocksample)
+            solver = SARSOPSolver(
+                delta=0.0,
+                init_lower=JSOP.BlindLowerBound(bel_res=1e-2, max_time=Inf),
+                init_upper=JSOP.FastInformedBound(bel_res=1e-2, max_time=Inf),
+            )
+            tree = SARSOPTree(solver, pomdp)
+            never_lower = true
+            n_alpha_prunes = 0
+            for _ in 1:15
+                JSOP.sample!(solver, tree)
+                JSOP.backup!(tree)
+                before = corner_values(tree)
+                n_alpha_prunes += JSOP.should_prune_alphas(tree)
+                JSOP.prune!(solver, tree)
+                never_lower &= all(corner_values(tree) .>= before .- 1e-9)
+            end
+            @test n_alpha_prunes > 0
+            @test never_lower
+        end
+    end
+
     @testset "solver matches all-pairs pass" begin
         function run_solver(prune_step!, pomdp, n_iter)
             # No time limits, so that both runs start from the same bounds
