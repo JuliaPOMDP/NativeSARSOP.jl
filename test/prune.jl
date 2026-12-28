@@ -32,7 +32,7 @@ end
     # Each vector gets a unique action so that copies can be told apart
     function add!(tree, αs...)
         for α in αs
-            push!(tree.Γ, JSOP.AlphaVec(collect(Float64, α), length(tree.Γ) + 1))
+            JSOP.add_alpha!(tree, collect(Float64, α), length(tree.Γ) + 1)
         end
     end
     function tree_with(αs...)
@@ -96,9 +96,8 @@ end
             for _ in 1:6
                 for _ in 1:rand(rng, 0:8)
                     # small integers give plenty of duplicates and dominated vectors
-                    α = JSOP.AlphaVec(Float64.(rand(rng, 0:6, 4)), id += 1)
-                    push!(tree.Γ, α)
-                    push!(reference, α)
+                    JSOP.add_alpha!(tree, Float64.(rand(rng, 0:6, 4)), id += 1)
+                    push!(reference, last(tree.Γ))
                 end
                 JSOP.prune_strictly_dominated!(tree)
                 reference = reference[strict_survivors(reference)]

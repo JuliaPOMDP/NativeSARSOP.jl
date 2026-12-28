@@ -11,7 +11,8 @@ Find the vector in `Γ` with the largest value at belief `b_idx`, and return it 
 The oldest one is chosen if there is a tie.
 
 Only vectors added since the last search from this belief are compared with its previous best,
-unless that one has been pruned. The result is always the same as searching all of `Γ`.
+unless that one has been pruned. The result is always the same as searching all of `Γ`, provided that
+`Γ` stays sorted by `id` and that vectors in `Γ` and beliefs in `tree.b` are never modified once added.
 """
 function max_alpha_val!(tree::SARSOPTree, b_idx::Int)
     Γ = tree.Γ

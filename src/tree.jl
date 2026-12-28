@@ -100,7 +100,7 @@ struct SARSOPTree
 
     n_alphas_added::Base.RefValue{Int} # including vectors that were later pruned
     best_alpha::Vector{BestAlpha} # b_idx => result of the last search of Γ
-    Γ::Vector{AlphaVec{Int}} # sorted by id; add vectors with `add_alpha!`
+    Γ::Vector{AlphaVec{Int}} # sorted by id; add with `add_alpha!`, then never modify
 
     use_binning::Bool
     bm::BinManager
