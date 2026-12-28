@@ -207,6 +207,8 @@ end
                 JSOP.sample!(solver, tree)
                 JSOP.backup!(tree)
                 before = corner_values(tree)
+                # `prune!` does this first, and it can bring Γ back under the threshold
+                JSOP.prune_strictly_dominated!(tree)
                 n_alpha_prunes += JSOP.should_prune_alphas(tree)
                 JSOP.prune!(solver, tree)
                 never_lower &= all(corner_values(tree) .>= before .- 1e-9)

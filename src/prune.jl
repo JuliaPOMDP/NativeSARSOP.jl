@@ -66,7 +66,8 @@ end
 """
 Mark vectors in `keep` until the best value at every corner belief is covered. At a corner, all
 probability is on one state, so a vector's value is its entry for that state. A vector is only
-added if it is the best at a corner that no marked vector covers, so ties do not add extra vectors.
+added if it is the best at a corner that no marked vector covers. When vectors tie, the result may
+not be the smallest possible set.
 """
 function mark_corner_vectors!(keep::BitVector, Γ)
     corner_values = fill(-Inf, length(first(Γ)))
