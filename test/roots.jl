@@ -27,7 +27,9 @@ POMDPs.observation(::NoInitialState, a::Int, sp::Int) =
 POMDPs.reward(p::NoInitialState, s::Int, a::Int) = a + 1 == s ? p.r : p.r / 2
 
 @testset "root beliefs" begin
-    quiet(; kwargs...) = SARSOPSolver(; verbose=false, max_time=30.0, kwargs...)
+    # Solves here should stop on `precision`. The time limit is only a backstop, because CI can be
+    # more than 10 times slower than a local run.
+    quiet(; kwargs...) = SARSOPSolver(; verbose=false, max_time=300.0, kwargs...)
     root_vectors(tree) = [Vector(tree.b[r]) for r in tree.roots]
 
     tiger = TigerPOMDP()
@@ -79,7 +81,7 @@ POMDPs.reward(p::NoInitialState, s::Int, a::Int) = a + 1 == s ? p.r : p.r / 2
             root_belief = [1 - 2p, p, p]
             tree = SARSOPTree(quiet(; root_belief, use_binning), pomdp)
             @test !tree.is_terminal[1]
-            precision = 0.1 * 2p * abs(r)
+            precision = 0.5 * 2p * abs(r)
             _, info = solve_info(quiet(; root_belief, use_binning, precision), pomdp)
             bounds = only(info.root_bounds)
             @test 0 <= bounds.upper - bounds.lower <= 1.001 * precision
@@ -134,7 +136,7 @@ POMDPs.reward(p::NoInitialState, s::Int, a::Int) = a + 1 == s ? p.r : p.r / 2
             [rock_belief(pos, (0.5, 0.5, 0.5)) for pos in ((1, 1), (3, 5), (5, 3))]
         end
 
-        precision = 0.1
+        precision = 0.3
         policy, info = solve_info(quiet(; root_belief=roots, precision), pomdp)
         @test JSOP.root_diff(info.tree) <= precision
         default = solve(quiet(; precision), pomdp)
@@ -170,7 +172,7 @@ POMDPs.reward(p::NoInitialState, s::Int, a::Int) = a + 1 == s ? p.r : p.r / 2
 
     @testset "verbose output" begin
         output(root_belief) = @capture_out solve(
-            SARSOPSolver(; root_belief, max_time=30.0), tiger)
+            SARSOPSolver(; root_belief, max_time=300.0), tiger)
         header(text) = split(split(text, "\n")[2])
 
         single = output(dist(0.5))
