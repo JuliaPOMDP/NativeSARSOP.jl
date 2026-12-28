@@ -31,6 +31,8 @@ include("updater.jl")
 
 include("prune.jl")
 
+include("best_alpha.jl")
+
 include("tree.jl")
 
 @testset "Tiger POMDP (no binning)" begin

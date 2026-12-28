@@ -58,6 +58,11 @@ function upper_value(tree::SARSOPTree, b::AbstractVector)
     return v̂_min
 end
 
+"""
+Same as `lower_value(tree, tree.b[b_idx])`, but reuses the last search from this belief
+"""
+lower_value!(tree::SARSOPTree, b_idx::Int) = last(max_alpha_val!(tree, b_idx))
+
 function lower_value(tree::SARSOPTree, b::AbstractVector)
     MAX_VAL = -Inf
     for α in tree.Γ
