@@ -71,6 +71,14 @@ function BinManager(Vs_upper::Vector{Float64}, num_bins_per_level=[5, 10])
     )
 end
 
+"""
+Values of a sampled belief `b` that `upper_value` uses and that never change
+"""
+struct RealBeliefData
+    V_corner::Float64 # upper bound at b from the corner beliefs alone
+    b_sum::Float64 # sum of b, which may not be exactly 1 for the root
+end
+
 struct SARSOPTree
     pomdp::ModifiedSparseTabular
 
@@ -93,7 +101,9 @@ struct SARSOPTree
     sampled::Vector{Int} # b_idx
     b_pruned::BitVector
     ba_pruned::BitVector
-    real::Vector{Int} # b_idx
+    real::Vector{Int} # b_idx; add beliefs with `add_real!`
+    real_data::Vector{RealBeliefData} # same order as `real`
+    last_best_real::Base.RefValue{Int} # position in `real` that gave the last upper bound
     is_real::BitVector
     cache::TreeCache
     prune_data::PruneData
@@ -131,6 +141,8 @@ function SARSOPTree(solver, pomdp::POMDP; num_bins_per_level=[5, 10])
         BitVector(),
         BitVector(),
         Vector{Int}(),
+        RealBeliefData[],
+        Ref(1),
         BitVector(),
         cache,
         PruneData(0, 0, solver.prunethresh, 0),
@@ -174,7 +186,7 @@ function insert_root!(solver, tree::SARSOPTree, b)
     push!(tree.b, b)
     push!(tree.b_children, NO_CHILDREN)
     push!(tree.V_upper, init_root_value(tree, b))
-    push!(tree.real, 1)
+    add_real!(tree, 1)
     push!(tree.is_real, true)
     push!(tree.V_lower, lower_value(tree, b))
     push!(tree.Qa_upper, Float64[])
