@@ -102,6 +102,8 @@ struct SARSOPTree
 
     use_binning::Bool
     bm::BinManager
+
+    roots::Vector{Int} # b_idx of each root belief
 end
 
 
@@ -136,9 +138,14 @@ function SARSOPTree(solver, pomdp::POMDP; num_bins_per_level=[5, 10])
         PruneData(0, 0, solver.prunethresh, 0),
         AlphaVec{Int}[],
         solver.use_binning,
-        bin_manager
+        bin_manager,
+        Int[]
     )
-    return insert_root!(solver, tree, _initialize_belief(pomdp, initialstate(pomdp)))
+    initialize_alphas!(solver, tree)
+    for b in _root_beliefs(solver.root_belief, pomdp)
+        insert_root!(tree, b)
+    end
+    return tree
 end
 
 const NO_CHILDREN = 1:0
@@ -161,27 +168,59 @@ function _initialize_belief(pomdp::POMDP, dist::Any=initialstate(pomdp))
     return b
 end
 
-function insert_root!(solver, tree::SARSOPTree, b)
-    pomdp = tree.pomdp
+function _initialize_belief(pomdp::POMDP, b::AbstractVector{<:Real})
+    ns = length(states(pomdp))
+    length(b) == ns || throw(ArgumentError(
+        "root belief has $(length(b)) probabilities, but the POMDP has $ns states"
+    ))
+    return collect(Float64, b)
+end
 
-    Γ_lower = solve(solver.init_lower, pomdp)
+"""
+Convert `SARSOPSolver.root_belief` to a vector of dense beliefs
+"""
+_root_beliefs(f::Function, pomdp::POMDP) = _root_beliefs(f(pomdp), pomdp)
+_root_beliefs(b, pomdp::POMDP) = [_root_belief(b, pomdp)]
+_root_beliefs(b::AbstractVector{<:Real}, pomdp::POMDP) = [_root_belief(b, pomdp)]
+
+function _root_beliefs(bs::Union{AbstractVector,Tuple}, pomdp::POMDP)
+    isempty(bs) && throw(ArgumentError("at least one root belief is required"))
+    return [_root_belief(b, pomdp) for b in bs]
+end
+
+function _root_belief(dist, pomdp::POMDP)
+    b = _initialize_belief(pomdp, dist)
+    if !all(p -> p >= 0, b) || !isapprox(sum(b), 1; atol=1e-3)
+        throw(ArgumentError(
+            "root belief probabilities must be nonnegative and sum to 1 (sum is $(sum(b)))"
+        ))
+    end
+    return b
+end
+
+function initialize_alphas!(solver, tree::SARSOPTree)
+    Γ_lower = solve(solver.init_lower, tree.pomdp)
     for (α, a) ∈ alphapairs(Γ_lower)
-        new_val = dot(α, b)
         push!(tree.Γ, AlphaVec(α, a))
     end
     tree.prune_data.last_Γ_size = length(tree.Γ)
+    return tree
+end
 
+function insert_root!(tree::SARSOPTree, b)
     push!(tree.b, b)
+    root = length(tree.b)
+    push!(tree.roots, root)
     push!(tree.b_children, NO_CHILDREN)
     push!(tree.V_upper, init_root_value(tree, b))
-    push!(tree.real, 1)
+    push!(tree.real, root)
     push!(tree.is_real, true)
     push!(tree.V_lower, lower_value(tree, b))
     push!(tree.Qa_upper, Float64[])
     push!(tree.Qa_lower, Float64[])
     push!(tree.b_pruned, false)
     push!(tree.is_terminal, is_terminal_belief(b, tree.is_terminal_s))
-    fill_belief!(tree, 1)
+    fill_belief!(tree, root)
     return tree
 end
 

@@ -33,6 +33,8 @@ include("prune.jl")
 
 include("tree.jl")
 
+include("roots.jl")
+
 @testset "Tiger POMDP (no binning)" begin
     pomdp = TigerPOMDP()
     solver = SARSOPSolver(epsilon=0.5, precision=1e-3, verbose=false, use_binning=false)
