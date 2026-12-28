@@ -8,8 +8,8 @@ action. `SARSOPSolver` uses `bel_res=1e-2` by default.
 - `max_time`: time limit in seconds, only checked between iterations.
 - `max_iter`: maximum number of iterations.
 
-Iteration starts from a worst-case value (see `worst_case_alphas`), so the result is a valid
-lower bound no matter when it stops.
+Each action starts from its own worst case (see `worst_case_alphas`), so no matter when iteration
+stops, the result is a valid lower bound that the returned policy achieves.
 """
 Base.@kwdef struct BlindLowerBound <: Solver
     max_iter::Int               = typemax(Int)
@@ -52,33 +52,26 @@ end
 
 Starting alpha vectors for `BlindLowerBound`.
 
-Always taking the action with the best worst-case reward earns at least
-`max_a min_s R(s,a) / (1-γ)`. After `k` iterations from this value, alpha vector `a` is a lower
-bound on taking `a` for `k` steps and that safest action from then on, which is a policy that can
-actually be followed.
+Each action is bounded on its own: always taking `a` earns at least `min_s R(s,a) / (1-γ)`. States
+that can reach a `-Inf` reward by repeating `a` are worth `-Inf`, and are left out of the minimum
+for the other states.
 
-If every action has a reward of `-Inf` in some state there is no such action. Each action is then
-bounded on its own: `-Inf` in states that can reach a `-Inf` reward by repeating the action, and
-otherwise its worst reward over the remaining states, forever.
+Alpha vector `a` must not borrow the value of a safer action, even though that would be a tighter
+lower bound: the returned policy takes `a` wherever that vector is the best one, so it would not
+earn the value it reports. Starting from `a`'s own worst case, iterating only raises the vector
+towards the value of always taking `a`, so the policy earns at least its bound at every iteration.
 """
 function worst_case_alphas(pomdp::ModifiedSparseTabular)
     (;R,T) = pomdp
     γ = discount(pomdp)
 
-    r_safe = maximum(minimum(view(R, :, a)) for a ∈ actions(pomdp))
-    Γ = if isfinite(r_safe)
-        [fill(r_safe/(1 - γ), n_states(pomdp)) for _ ∈ actions(pomdp)]
-    else
-        map(actions(pomdp)) do a
-            unsafe = reaches_neg_inf(T[a], view(R, :, a))
-            r_min = minimum((R[s,a] for s ∈ states(pomdp) if !unsafe[s]); init=Inf)
-            [unsafe[s] ? -Inf : r_min/(1 - γ) for s ∈ states(pomdp)]
+    return map(actions(pomdp)) do a
+        unsafe = reaches_neg_inf(T[a], view(R, :, a))
+        r_min = minimum((R[s,a] for s ∈ states(pomdp) if !unsafe[s]); init=Inf)
+        map(states(pomdp)) do s
+            isterminal(pomdp, s) ? 0.0 : unsafe[s] ? -Inf : r_min/(1 - γ)
         end
     end
-    for α ∈ Γ, s ∈ states(pomdp)
-        isterminal(pomdp, s) && (α[s] = 0.0)
-    end
-    return Γ
 end
 
 # states from which following T_a (T_a[sp, s]) can lead to a state where R_a is -Inf
