@@ -108,7 +108,8 @@ end
 
 
 function SARSOPTree(solver, pomdp::POMDP; num_bins_per_level=[5, 10])
-    sparse_pomdp = ModifiedSparseTabular(pomdp)
+    root_beliefs = _root_beliefs(solver.root_belief, pomdp)
+    sparse_pomdp = ModifiedSparseTabular(pomdp, first(root_beliefs))
     cache = TreeCache(sparse_pomdp)
 
     upper_policy = solve(solver.init_upper, sparse_pomdp)
@@ -142,7 +143,7 @@ function SARSOPTree(solver, pomdp::POMDP; num_bins_per_level=[5, 10])
         Int[]
     )
     initialize_alphas!(solver, tree)
-    for b in _root_beliefs(solver.root_belief, pomdp)
+    for b in root_beliefs
         insert_root!(tree, b)
     end
     return tree
@@ -195,7 +196,7 @@ function _root_belief(dist, pomdp::POMDP)
             "root belief probabilities must be nonnegative and sum to 1 (sum is $(sum(b)))"
         ))
     end
-    return b
+    return b ./ sum(b)
 end
 
 function initialize_alphas!(solver, tree::SARSOPTree)

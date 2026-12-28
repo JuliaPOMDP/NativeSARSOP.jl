@@ -9,6 +9,23 @@ for f in (:states, :actions, :observations, :discount, :transition, :observation
     @eval POMDPs.$f(p::StartsAt, args...) = POMDPs.$f(p.pomdp, args...)
 end
 
+# State 1 is terminal, and the other states pay `r` per step. There is no `initialstate`.
+struct NoInitialState <: POMDP{Int,Int,Int}
+    r::Float64
+end
+POMDPs.states(::NoInitialState) = 1:3
+POMDPs.actions(::NoInitialState) = 1:2
+POMDPs.observations(::NoInitialState) = 1:2
+POMDPs.stateindex(::NoInitialState, s::Int) = s
+POMDPs.actionindex(::NoInitialState, a::Int) = a
+POMDPs.obsindex(::NoInitialState, o::Int) = o
+POMDPs.discount(::NoInitialState) = 0.9
+POMDPs.isterminal(::NoInitialState, s::Int) = s == 1
+POMDPs.transition(::NoInitialState, s::Int, a::Int) = SparseCat([s, 5 - s], [0.8, 0.2])
+POMDPs.observation(::NoInitialState, a::Int, sp::Int) =
+    SparseCat([1, 2], sp == 2 ? [0.8, 0.2] : [0.3, 0.7])
+POMDPs.reward(p::NoInitialState, s::Int, a::Int) = a + 1 == s ? p.r : p.r / 2
+
 @testset "root beliefs" begin
     quiet(; kwargs...) = SARSOPSolver(; verbose=false, max_time=30.0, kwargs...)
     root_vectors(tree) = [Vector(tree.b[r]) for r in tree.roots]
@@ -39,6 +56,38 @@ end
         for bad in ([0.5, 0.4], [1.5, -0.5], [NaN, 1.0], [1.0], [0.2, 0.3, 0.5],
                     SparseCat(S, [0.5, 0.4]), [], [[0.5, 0.5], [0.5, 0.4]])
             @test_throws ArgumentError SARSOPTree(quiet(; root_belief=bad), tiger)
+        end
+    end
+
+    @testset "initialstate is not needed with explicit roots" begin
+        pomdp = NoInitialState(1.0)
+        for root_belief in ([0.0, 0.5, 0.5], [[0.0, 0.5, 0.5], [0.0, 1.0, 0.0]], p -> [0.0, 0.5, 0.5])
+            _, info = solve_info(quiet(; root_belief, precision=0.1), pomdp)
+            @test JSOP.root_diff(info.tree) <= 0.1
+        end
+    end
+
+    @testset "beliefs are normalized" begin
+        tree = SARSOPTree(quiet(root_belief=[1.0, 0.00025, 0.00025]), NoInitialState(1.0))
+        @test sum(tree.b[1]) ≈ 1 atol=1e-12
+        @test JSOP.root_diff(tree) >= 0
+    end
+
+    @testset "nearly terminal roots" begin
+        for r in (1e9, -1e9), p in (5e-9, 5e-13), use_binning in (true, false)
+            pomdp = NoInitialState(r)
+            root_belief = [1 - 2p, p, p]
+            tree = SARSOPTree(quiet(; root_belief, use_binning), pomdp)
+            @test !tree.is_terminal[1]
+            precision = 0.1 * 2p * abs(r)
+            _, info = solve_info(quiet(; root_belief, use_binning, precision), pomdp)
+            bounds = only(info.root_bounds)
+            @test 0 <= bounds.upper - bounds.lower <= 1.001 * precision
+            # The terminal state adds nothing, so this is a scaled version of the root without it
+            _, live = solve_info(quiet(; root_belief=[0.0, 0.5, 0.5], precision=precision / 2p), pomdp)
+            live_bounds = only(live.root_bounds)
+            @test bounds.lower <= 2p * live_bounds.upper + 0.001 * precision
+            @test bounds.upper >= 2p * live_bounds.lower - 0.001 * precision
         end
     end
 

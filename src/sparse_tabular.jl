@@ -7,7 +7,7 @@ struct ModifiedSparseTabular <: POMDP{Int,Int,Int}
     discount::Float64
 end
 
-function ModifiedSparseTabular(pomdp::POMDP)
+function ModifiedSparseTabular(pomdp::POMDP, b0::AbstractVector=_initialize_belief(pomdp))
     S = ordered_states(pomdp)
     A = ordered_actions(pomdp)
     O = ordered_observations(pomdp)
@@ -16,8 +16,7 @@ function ModifiedSparseTabular(pomdp::POMDP)
     T = transition_matrix_a_sp_s(pomdp)
     R = _tabular_rewards(pomdp, S, A, terminal)
     O = POMDPTools.ModelTools.observation_matrix_a_sp_o(pomdp)
-    b0 = _vectorized_initialstate(pomdp, S)
-    return ModifiedSparseTabular(T,R,O,terminal,b0,discount(pomdp))
+    return ModifiedSparseTabular(T,R,O,terminal,sparse(b0),discount(pomdp))
 end
 
 function transition_matrix_a_sp_s(mdp::Union{MDP, POMDP})
@@ -74,15 +73,6 @@ function _vectorized_terminal(pomdp, S)
         term[i] = isterminal(pomdp, S[i])
     end
     return term
-end
-
-function _vectorized_initialstate(pomdp, S)
-    b0 = initialstate(pomdp)
-    b0_vec = Vector{Float64}(undef, length(S))
-    @inbounds for i ∈ eachindex(S, b0_vec)
-        b0_vec[i] = pdf(b0, S[i])
-    end
-    return sparse(b0_vec)
 end
 
 POMDPTools.ordered_states(pomdp::ModifiedSparseTabular) = axes(pomdp.R, 1)
