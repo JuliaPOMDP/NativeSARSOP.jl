@@ -107,6 +107,9 @@ function prune_alpha!(tree::SARSOPTree, δ, eps=0.0)
     end
 
     non_dominant_indices = non_dominant_indices[.!keep_non_dom]
+    # Deleting vectors from the already-checked prefix shrinks it
+    n_checked = tree.prune_data.n_strict_checked
+    tree.prune_data.n_strict_checked -= count(<=(n_checked), non_dominant_indices)
     deleteat!(Γ, non_dominant_indices)
     tree.prune_data.last_Γ_size = length(Γ)
 end
@@ -120,49 +123,35 @@ function strictly_dominates(α1, α2, eps)
     return true
 end
 
+"""
+Remove vectors that are pointwise dominated by another vector (within `eps`). When two
+vectors dominate each other, the newer one is kept.
+
+The first `n_strict_checked` vectors survived an earlier pass, so none of them dominates
+another. Only pairs involving a vector added since then are compared.
+
+With `eps > 0`, dominance is not transitive: `A` can dominate `C` and `C` dominate `B` without
+`A` dominating `B`. Which vectors survive can then depend on their order, and a removed vector may
+exceed the survivors by more than `eps`, by up to `eps` for each removal in such a chain. No
+survivor ever dominates another, so skipping the checked pairs gives the same result as
+comparing all of `Γ` again.
+"""
 function prune_strictly_dominated!(tree::SARSOPTree, eps=1e-10)
     Γ = tree.Γ
-    Γ_new_idxs = Vector{Int}(undef, length(Γ))
     keep = trues(length(Γ))
 
-    idx_count = 0
-    for (α_try_idx, α_try) in enumerate(Γ)
-        dominated = false
-        for jj in 1:idx_count
-            α_in_idx = Γ_new_idxs[jj]
-            α_in = Γ[α_in_idx]
-            if strictly_dominates(α_try, α_in, eps)
-                keep[jj] = false
-            elseif strictly_dominates(α_in, α_try, eps)
-                dominated = true
+    for i in (tree.prune_data.n_strict_checked + 1):length(Γ)
+        for j in 1:(i - 1)
+            keep[j] || continue
+            if strictly_dominates(Γ[i], Γ[j], eps)
+                keep[j] = false
+            elseif strictly_dominates(Γ[j], Γ[i], eps)
+                keep[i] = false
                 break
             end
         end
-        if !dominated
-            new_idx_count = 0
-            for jj in 1:idx_count
-                if keep[jj]
-                    new_idx_count += 1
-                    Γ_new_idxs[new_idx_count] = Γ_new_idxs[jj]
-                end
-            end
-            new_idx_count += 1
-            Γ_new_idxs[new_idx_count] = α_try_idx
-            idx_count = new_idx_count
-            fill!(keep, true)
-        end
     end
 
-    resize!(Γ_new_idxs, idx_count)
-
-    to_delete = trues(length(Γ))
-    for idx in Γ_new_idxs
-        to_delete[idx] = false
-    end
-
-    for ii in length(Γ):-1:1
-        if to_delete[ii]
-            deleteat!(Γ, ii)
-        end
-    end
+    deleteat!(Γ, findall(!, keep))
+    tree.prune_data.n_strict_checked = length(Γ)
 end

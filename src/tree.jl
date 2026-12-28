@@ -2,6 +2,7 @@ mutable struct PruneData
     last_Γ_size::Int
     last_B_size::Int
     prune_threshold::Float64
+    n_strict_checked::Int # leading vectors of Γ already compared with each other
 end
 
 struct BinData
@@ -132,7 +133,7 @@ function SARSOPTree(solver, pomdp::POMDP; num_bins_per_level=[5, 10])
         Vector{Int}(),
         BitVector(),
         cache,
-        PruneData(0, 0, solver.prunethresh),
+        PruneData(0, 0, solver.prunethresh, 0),
         AlphaVec{Int}[],
         solver.use_binning,
         bin_manager
