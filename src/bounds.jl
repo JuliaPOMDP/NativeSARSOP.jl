@@ -70,7 +70,7 @@ value than the best one so far. The result is the same as checking every sampled
 """
 function upper_value(tree::SARSOPTree, b::SparseVector)
     V_corner = dot(b, tree.Vs_upper)
-    b_sum = sum(b)
+    b_sum = sum(Float64, b) # a Float32 sum could be off by more than the margin below
     V_upper = tree.V_upper
     v̂_min = Inf
 

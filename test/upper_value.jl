@@ -63,6 +63,11 @@ using Random: MersenneTwister
         # a sampled belief that sums to less than 1 can have a ratio above 1
         tree = tree_with([0.5, 0.5] => 6.0, [0.4, 0.4] => 4.5)
         @test JSOP.upper_value(tree, sparse([0.5, 0.5])) == full_upper_value(tree, sparse([0.5, 0.5])) < 6.0
+
+        # the sum of these rounds down to 1 in Float32, which must not hide the slightly better belief
+        b = Float32[0.2, 0.8]
+        tree = tree_with(b => 6.0 + 3e-8, b => 6.0)
+        @test matches(tree, sparse(b))
     end
 
     @testset "random beliefs" begin
