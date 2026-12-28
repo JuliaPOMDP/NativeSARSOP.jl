@@ -108,6 +108,48 @@ end
         end
     end
 
+    # Within the tolerance, dominance is not transitive: A dominates C and C dominates B, but A does
+    # not dominate B. Survivors may depend on order, but not on which pairs were already checked.
+    @testset "near-tolerance vectors" begin
+        eps = 1e-10
+        A, B, C = [0.0, 4.0] * eps, [1.6, 0.0] * eps, [0.8, 2.0] * eps
+        @test JSOP.strictly_dominates(A, C, eps)
+        @test JSOP.strictly_dominates(C, B, eps)
+        @test !JSOP.strictly_dominates(A, B, eps)
+
+        for (order, expected) in ((A, B, C) => [1, 2], (B, A, C) => [2])
+            tree = tree_with(order...)
+            JSOP.prune_strictly_dominated!(tree)
+            @test ids(tree) == expected
+
+            # same result when C arrives after the others were checked
+            tree = tree_with(order[1:2]...)
+            JSOP.prune_strictly_dominated!(tree)
+            @test checked(tree) == 2
+            add!(tree, order[3])
+            JSOP.prune_strictly_dominated!(tree)
+            @test ids(tree) == expected
+        end
+
+        rng = MersenneTwister(1)
+        matches_full_pass = true
+        none_dominated = true
+        for _ in 1:500
+            tree = tree_with()
+            for _ in 1:4
+                add!(tree, (rand(rng, 0:20, 2) * 0.2eps for _ in 1:rand(rng, 1:4))...)
+                full = deepcopy(tree)
+                full.prune_data.n_strict_checked = 0
+                JSOP.prune_strictly_dominated!(tree)
+                JSOP.prune_strictly_dominated!(full)
+                matches_full_pass &= tree.Γ == full.Γ
+                none_dominated &= length(strict_survivors(tree.Γ)) == length(tree.Γ)
+            end
+        end
+        @test matches_full_pass
+        @test none_dominated
+    end
+
     @testset "count after prune_alpha!" begin
         tree = tree_with((10, 0), (4, 4), (0, 10))
         JSOP.prune_strictly_dominated!(tree)

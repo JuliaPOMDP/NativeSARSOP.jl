@@ -129,6 +129,12 @@ vectors dominate each other, the newer one is kept.
 
 The first `n_strict_checked` vectors survived an earlier pass, so none of them dominates
 another. Only pairs involving a vector added since then are compared.
+
+With `eps > 0`, dominance is not transitive: `A` can dominate `C` and `C` dominate `B` without
+`A` dominating `B`. Which vectors survive can then depend on their order, and a removed vector may
+exceed the survivors by more than `eps`, by up to `eps` for each removal in such a chain. No
+survivor ever dominates another, so skipping the checked pairs gives the same result as
+comparing all of `Γ` again.
 """
 function prune_strictly_dominated!(tree::SARSOPTree, eps=1e-10)
     Γ = tree.Γ
