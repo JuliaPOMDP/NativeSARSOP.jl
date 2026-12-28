@@ -30,6 +30,15 @@ function mdp_value(m)
     end
 end
 
+# value of following a policy when the state is fully observable
+function followed_value(m, policy)
+    ns = size(m.R, 1)
+    acts = [action(policy, sparsevec([s], [1.0], ns)) for s in 1:ns]
+    T = reduce(hcat, [m.T[acts[s]][:, s] for s in 1:ns])
+    R = [m.R[s, acts[s]] for s in 1:ns]
+    return (sparse(1:ns, 1:ns, 1.0) - m.discount * permutedims(T)) \ R
+end
+
 corner_values(policy) = reduce((x, y) -> max.(x, y), policy.alphas)
 is_upper(U, V) = all(U .>= V .- BOUND_ATOL)
 is_lower(L, V) = all(L .<= V .+ BOUND_ATOL)
@@ -104,9 +113,37 @@ const LOWER_PROBLEMS = [
         @test_throws ArgumentError fib(m; init_value=:unknown)
     end
 
+    # The bound must be earned by the actions attached to its alpha vectors, not only by some policy.
+    @testset "lower bound is achieved by its own policy: $name" for (name, m) in [
+        "bad first action" => tabular([[1;;], [1;;]], [-100 1]),
+        # Action 1 pays off once, one step before a hazard that only shows up in later iterations.
+        # Action 2 always avoids it.
+        "reward before hazard" => tabular(
+            [[0 1 0; 0 0 1; 0 0 1], [1 0 0; 0 1 0; 0 0 1]], [0 -1; 10 -1; -100 -1];
+            O=[[1 0 0; 0 1 0; 0 0 1], [1 0 0; 0 1 0; 0 0 1]]
+        ),
+    ]
+        for k in (0, 1, 2, 3, 10)
+            policy = solve(JSOP.BlindLowerBound(; max_time=Inf, max_iter=k), m)
+            @test is_lower(corner_values(policy), followed_value(m, policy))
+        end
+    end
+
+    # The bounds already meet at the start, so the initial policy is returned as is
+    @testset "SARSOP returns a policy that achieves its bound" begin
+        pomdp = TabularPOMDP(ones(1, 2, 1), [-100.0 1.0], ones(1, 2, 1), 0.95)
+        for limit in [(; max_time=0.0), (; max_iter=0)]
+            lower = JSOP.BlindLowerBound(; limit...)
+            policy = solve(SARSOPSolver(; verbose=false, init_lower=lower), pomdp)
+            b = initialstate(pomdp)
+            @test action(policy, b) == 2
+            @test value(policy, b) ≈ 1 / (1 - 0.95)
+        end
+    end
+
     # Validity alone would allow needlessly loose starting values.
     @testset "lower bound starting values" begin
-        # both actions start from the safer one, action 1
+        # the safer action's worst case, not the worst reward overall
         m = tabular([[1;;], [1;;]], [-1 -5])
         @test only(blind(m; max_iter=0)) ≈ -1 / (1 - 0.95)
         # terminal states are worth 0, not the worst case
