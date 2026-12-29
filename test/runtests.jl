@@ -9,6 +9,7 @@ using SparseArrays
 using RockSample
 using Combinatorics
 using Suppressor
+using Random
 
 # lil bit of testing type piracy
 JSOP.SARSOPTree(pomdp::POMDP) = JSOP.SARSOPTree(SARSOPSolver(), pomdp)
@@ -33,6 +34,7 @@ include("prune.jl")
 
 include("tree.jl")
 
+include("fib.jl") # uses helpers from bounds.jl
 include("roots.jl")
 
 @testset "Tiger POMDP (no binning)" begin
