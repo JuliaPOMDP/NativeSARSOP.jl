@@ -32,6 +32,8 @@ include("updater.jl")
 
 include("prune.jl")
 
+include("best_alpha.jl")
+
 include("tree.jl")
 
 include("fib.jl") # uses helpers from bounds.jl

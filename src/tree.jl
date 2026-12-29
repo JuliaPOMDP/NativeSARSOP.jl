@@ -98,7 +98,9 @@ struct SARSOPTree
     cache::TreeCache
     prune_data::PruneData
 
-    Γ::Vector{AlphaVec{Int}}
+    n_alphas_added::Base.RefValue{Int} # including vectors that were later pruned
+    best_alpha::Vector{BestAlpha} # b_idx => result of the last search of Γ
+    Γ::Vector{AlphaVec{Int}} # sorted by id; add with `add_alpha!`, then never modify
 
     use_binning::Bool
     bm::BinManager
@@ -134,6 +136,8 @@ function SARSOPTree(solver, pomdp::POMDP; num_bins_per_level=[5, 10])
         BitVector(),
         cache,
         PruneData(0, 0, solver.prunethresh, 0),
+        Ref(0),
+        BestAlpha[],
         AlphaVec{Int}[],
         solver.use_binning,
         bin_manager
@@ -167,11 +171,12 @@ function insert_root!(solver, tree::SARSOPTree, b)
     Γ_lower = solve(solver.init_lower, pomdp)
     for (α, a) ∈ alphapairs(Γ_lower)
         new_val = dot(α, b)
-        push!(tree.Γ, AlphaVec(α, a))
+        add_alpha!(tree, α, a)
     end
     tree.prune_data.last_Γ_size = length(tree.Γ)
 
     push!(tree.b, b)
+    push!(tree.best_alpha, BestAlpha(0, 0))
     push!(tree.b_children, NO_CHILDREN)
     push!(tree.V_upper, init_root_value(tree, b))
     push!(tree.real, 1)
@@ -192,7 +197,7 @@ function update(tree::SARSOPTree, b_idx::Int, a, o)
     V̲, V̄ = if tree.is_terminal[bp_idx]
         0.0, 0.0
     else
-        lower_value(tree, tree.b[bp_idx]), upper_value(tree, tree.b[bp_idx])
+        lower_value!(tree, bp_idx), upper_value(tree, tree.b[bp_idx])
     end
     tree.V_lower[bp_idx] = V̲
     tree.V_upper[bp_idx] = V̄
@@ -201,6 +206,7 @@ end
 
 function add_belief!(tree::SARSOPTree, b, ba_idx::Int, o)
     push!(tree.b, b)
+    push!(tree.best_alpha, BestAlpha(0, 0))
     b_idx = length(tree.b)
     push!(tree.b_children, NO_CHILDREN)
     push!(tree.is_real, false)
@@ -213,7 +219,7 @@ function add_belief!(tree::SARSOPTree, b, ba_idx::Int, o)
     V̲, V̄ = if terminal
         0.0, 0.0
     else
-        lower_value(tree, b), upper_value(tree, b)
+        lower_value!(tree, b_idx), upper_value(tree, b)
     end
 
     push!(tree.V_upper, V̄)
@@ -269,7 +275,7 @@ function fill_populated!(tree::SARSOPTree, b_idx::Int)
         Qa_lower[a] = Q̲
     end
 
-    tree.V_lower[b_idx] = lower_value(tree, tree.b[b_idx])
+    tree.V_lower[b_idx] = lower_value!(tree, b_idx)
     tree.V_upper[b_idx] = maximum(tree.Qa_upper[b_idx])
 end
 
@@ -321,7 +327,7 @@ function fill_unpopulated!(tree::SARSOPTree, b_idx::Int)
     tree.b_children[b_idx] = b_children
     tree.Qa_upper[b_idx] = Qa_upper
     tree.Qa_lower[b_idx] = Qa_lower
-    tree.V_lower[b_idx] = lower_value(tree, tree.b[b_idx])
+    tree.V_lower[b_idx] = lower_value!(tree, b_idx)
     tree.V_upper[b_idx] = maximum(tree.Qa_upper[b_idx])
 end
 

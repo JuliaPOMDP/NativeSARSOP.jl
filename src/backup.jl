@@ -1,14 +1,45 @@
-function max_alpha_val(Γ, b)
-    max_α = first(Γ)
-    max_val = -Inf
-    for α ∈ Γ
-        val = dot(α, b)
+"""
+Add a vector to the end of `Γ`, giving it the next `id`
+"""
+function add_alpha!(tree::SARSOPTree, α, action)
+    id = tree.n_alphas_added[] += 1
+    push!(tree.Γ, AlphaVec(α, action, id))
+end
+
+"""
+Find the vector in `Γ` with the largest value at belief `b_idx`, and return it with that value.
+The oldest one is chosen if there is a tie.
+
+Only vectors added since the last search from this belief are compared with its previous best,
+unless that one has been pruned. The result is always the same as searching all of `Γ`, provided that
+`Γ` stays sorted by `id` and that vectors in `Γ` and beliefs in `tree.b` are never modified once added.
+"""
+function max_alpha_val!(tree::SARSOPTree, b_idx::Int)
+    Γ = tree.Γ
+    b = tree.b[b_idx]
+    last_search = tree.best_alpha[b_idx]
+
+    # Pruning moves vectors, but `Γ` stays sorted by id
+    first_with_id(id) = searchsortedfirst(Γ, id; lt=(α, id) -> α.id < id)
+    best = first_with_id(last_search.id)
+    if best <= length(Γ) && Γ[best].id == last_search.id
+        max_val = dot(Γ[best], b)
+        first_new = first_with_id(last_search.newest + 1)
+    else
+        best = 1
+        max_val = -Inf
+        first_new = 1
+    end
+
+    for i in first_new:length(Γ)
+        val = dot(Γ[i], b)
         if val > max_val
-            max_α = α
+            best = i
             max_val = val
         end
     end
-    return max_α.alpha
+    tree.best_alpha[b_idx] = BestAlpha(Γ[best].id, last(Γ).id)
+    return Γ[best], max_val
 end
 
 function backup_a!(α, pomdp::ModifiedSparseTabular, cache::TreeCache, a, Γao)
@@ -42,7 +73,6 @@ function backup_a!(α, pomdp::ModifiedSparseTabular, cache::TreeCache, a, Γao)
 end
 
 function backup!(tree, b_idx)
-    Γ = tree.Γ
     b = tree.b[b_idx]
     pomdp = tree.pomdp
     γ = discount(tree)
@@ -56,8 +86,8 @@ function backup!(tree, b_idx)
         ba_idx = tree.b_children[b_idx][a]
         for o ∈ O
             bp_idx = tree.ba_children[ba_idx][o]
-            bp = tree.b[bp_idx]
-            Γao[:,o,a] .= max_alpha_val(Γ, bp)
+            α, _ = max_alpha_val!(tree, bp_idx)
+            Γao[:,o,a] .= α.alpha
         end
     end
 
@@ -77,8 +107,7 @@ function backup!(tree, b_idx)
         end
     end
 
-    α = AlphaVec(best_α, best_action)
-    push!(Γ, α)
+    add_alpha!(tree, best_α, best_action)
     tree.V_lower[b_idx] = V
 end
 
