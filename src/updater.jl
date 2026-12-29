@@ -1,4 +1,16 @@
-is_terminal_belief(b, is_terminal_s) = dot(b, is_terminal_s) ≈ 1.0
+"""
+Whether every state with positive probability is terminal. This is exact because even a very
+unlikely nonterminal state can matter if its rewards are large.
+"""
+function is_terminal_belief(b::AbstractVector, is_terminal_s)
+    return all(s -> iszero(b[s]) || is_terminal_s[s], eachindex(b))
+end
+
+function is_terminal_belief(b::SparseVector, is_terminal_s)
+    return all(zip(b.nzind, b.nzval)) do (s, p)
+        iszero(p) || is_terminal_s[s]
+    end
+end
 
 function predictor(pomdp::ModifiedSparseTabular, b::SparseVector, a::Int)
     return predictor!(similar(b), pomdp, b, a)

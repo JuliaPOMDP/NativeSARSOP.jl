@@ -69,4 +69,21 @@ function lower_value(tree::SARSOPTree, b::AbstractVector)
     return MAX_VAL
 end
 
-root_diff(tree) = tree.V_upper[1] - tree.V_lower[1]
+root_diff(tree, root::Int) = tree.V_upper[root] - tree.V_lower[root]
+
+"""
+Largest gap between the bounds over all root beliefs
+"""
+root_diff(tree) = maximum(root -> root_diff(tree, root), tree.roots)
+
+widest_root(tree) = argmax(root -> root_diff(tree, root), tree.roots)
+
+"""
+Bounds at each root, in the order the roots were given. The lower bound is evaluated with
+the current alpha vectors.
+"""
+function root_bounds(tree)
+    return map(tree.roots) do root
+        (lower = lower_value(tree, tree.b[root]), upper = tree.V_upper[root])
+    end
+end

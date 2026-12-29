@@ -1,8 +1,29 @@
 function sample!(sol, tree)
     empty!(tree.sampled)
-    L = tree.V_lower[1]
-    U = L + sol.epsilon*root_diff(tree)
-    sample_points(sol, tree, 1, L, U, 0, sol.epsilon*root_diff(tree))
+    root = select_root!(tree)
+    ϵ = sol.epsilon*root_diff(tree, root)
+    L = tree.V_lower[root]
+    U = L + ϵ
+    sample_points(sol, tree, root, L, U, 0, ϵ)
+end
+
+"""
+Choose the root with the largest gap between its bounds.
+
+Bounds at a root are only updated when it is sampled, so work done from the other roots may
+already have tightened them. The chosen root is updated first, and another is chosen if it no
+longer has the largest gap.
+"""
+function select_root!(tree)
+    root = widest_root(tree)
+    length(tree.roots) == 1 && return root
+    for _ in tree.roots
+        fill_belief!(tree, root)
+        next_root = widest_root(tree)
+        next_root == root && break
+        root = next_root
+    end
+    return root
 end
 
 function sample_points(sol::SARSOPSolver, tree::SARSOPTree, b_idx::Int, L, U, t, ϵ)

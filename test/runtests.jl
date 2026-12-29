@@ -35,6 +35,7 @@ include("prune.jl")
 include("tree.jl")
 
 include("fib.jl") # uses helpers from bounds.jl
+include("roots.jl")
 
 @testset "Tiger POMDP (no binning)" begin
     pomdp = TigerPOMDP()
