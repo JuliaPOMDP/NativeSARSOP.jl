@@ -1,3 +1,16 @@
+"""
+    BlindLowerBound(; bel_res=1e-3, max_time=1.0, max_iter=typemax(Int))
+
+Initial lower bound from the blind policies "always take action a", with one alpha vector per
+action. `SARSOPSolver` uses `bel_res=1e-2` by default.
+
+- `bel_res`: stop updating an action once none of its values change by this much in an iteration.
+- `max_time`: time limit in seconds, only checked between iterations.
+- `max_iter`: maximum number of iterations.
+
+Each action starts from its own worst case (see `worst_case_alphas`), so no matter when iteration
+stops, the result is a valid lower bound that the returned policy achieves.
+"""
 Base.@kwdef struct BlindLowerBound <: Solver
     max_iter::Int               = typemax(Int)
     max_time::Float64           = 1.
@@ -12,6 +25,8 @@ function update!(pomdp::ModifiedSparseTabular, M::BlindLowerBound, Γ, S, A, _)
     γ = discount(pomdp)
 
     for a ∈ A
+        # Γ[a] only depends on itself, so converged actions need no more work
+        residuals[a] < M.bel_res && continue
         α_a = M.α_tmp
         T_a = T[a]
         nz = nonzeros(T_a)
@@ -32,30 +47,47 @@ function update!(pomdp::ModifiedSparseTabular, M::BlindLowerBound, Γ, S, A, _)
     return Γ
 end
 
-function worst_state_alphas(pomdp::ModifiedSparseTabular, S, A)
+"""
+    worst_case_alphas(pomdp::ModifiedSparseTabular)
+
+Starting alpha vectors for `BlindLowerBound`.
+
+Each action is bounded on its own: always taking `a` earns at least `min_s R(s,a) / (1-γ)`. States
+that can reach a `-Inf` reward by repeating `a` are worth `-Inf`, and are left out of the minimum
+for the other states.
+
+Alpha vector `a` must not borrow the value of a safer action, even though that would be a tighter
+lower bound: the returned policy takes `a` wherever that vector is the best one, so it would not
+earn the value it reports. Starting from `a`'s own worst case, iterating only raises the vector
+towards the value of always taking `a`, so the policy earns at least its bound at every iteration.
+"""
+function worst_case_alphas(pomdp::ModifiedSparseTabular)
     (;R,T) = pomdp
-    S = states(pomdp)
-    A = actions(pomdp)
     γ = discount(pomdp)
 
-    Γ = [zeros(length(S)) for _ in eachindex(A)]
-    for a ∈ A
-        nz = nonzeros(T[a])
-        rv = rowvals(T[a])
-        for s ∈ S
-            rsa = R[s, a]
-            r_min = Inf
-            for idx ∈ nzrange(T[a], s)
-                sp = rv[idx]
-                p = nz[idx]
-                r′ = p*R[sp, a]
-                r_min = min(r′, r_min)
-            end
-            r_min = r_min===Inf ? -Inf : r_min
-            Γ[a][s] = rsa + γ / (1 - γ) * r_min
+    return map(actions(pomdp)) do a
+        unsafe = reaches_neg_inf(T[a], view(R, :, a))
+        r_min = minimum((R[s,a] for s ∈ states(pomdp) if !unsafe[s]); init=Inf)
+        map(states(pomdp)) do s
+            isterminal(pomdp, s) ? 0.0 : unsafe[s] ? -Inf : r_min/(1 - γ)
         end
     end
-    return Γ
+end
+
+# states from which following T_a (T_a[sp, s]) can lead to a state where R_a is -Inf
+function reaches_neg_inf(T_a, R_a)
+    unsafe = R_a .== -Inf
+    rv = rowvals(T_a)
+    changed = true
+    while changed
+        changed = false
+        for s ∈ eachindex(unsafe)
+            if !unsafe[s] && any(idx -> unsafe[rv[idx]], nzrange(T_a, s))
+                unsafe[s] = changed = true
+            end
+        end
+    end
+    return unsafe
 end
 
 function POMDPs.solve(sol::BlindLowerBound, pomdp::ModifiedSparseTabular)
@@ -64,9 +96,9 @@ function POMDPs.solve(sol::BlindLowerBound, pomdp::ModifiedSparseTabular)
     A = ordered_actions(pomdp)
     O = ordered_observations(pomdp)
 
-    Γ = worst_state_alphas(pomdp, S, A)
+    Γ = worst_case_alphas(pomdp)
     resize!(sol.α_tmp, length(S))
-    residuals = resize!(sol.residuals, length(A))
+    residuals = fill!(resize!(sol.residuals, length(A)), Inf)
 
     iter = 0
     res_criterion = <(sol.bel_res)
