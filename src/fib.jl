@@ -37,17 +37,42 @@ function bel_res(α1, α2)
     return max_res
 end
 
-function update!(𝒫::ModifiedSparseTabular, M::FastInformedBound, Γ, 𝒮, 𝒜, 𝒪)
-    (;R,T,O) = 𝒫
+# Storage for `update!`, allocated once per solve
+struct FIBCache
+    Oᵀ::Vector{SparseMatrixCSC{Float64,Int64}} # Oᵀ[a][o, sp]
+    Vo::Matrix{Float64} # Vo[a′,o], value of a′ after observing o. All 0 between states.
+    possible::BitVector # observations found so far for the current state
+    possible_obs::Vector{Int} # the same observations as a list
+end
+
+function FIBCache(𝒫::ModifiedSparseTabular)
+    n_obs = n_observations(𝒫)
+    return FIBCache(
+        map(sparse ∘ transpose, 𝒫.O), zeros(n_actions(𝒫), n_obs), falses(n_obs), Int[]
+    )
+end
+
+"""
+One iteration of FIB, updating `Γ` in place:
+
+    Γ[a][s] = R[s,a] + γ ∑ₒ maxₐ′ ∑ₛ′ O(o|a,s′) T(s′|s,a) Γ[a′][s′]
+
+Only the observations that can follow `(s, a)` are visited, since the rest add 0. They are found
+from `cache.Oᵀ[a]`, whose column `s′` lists the observations possible in `s′`.
+"""
+function update!(𝒫::ModifiedSparseTabular, M::FastInformedBound, Γ, 𝒮, 𝒜, cache::FIBCache)
+    (;R,T) = 𝒫
+    (;Oᵀ,Vo,possible,possible_obs) = cache
     γ = discount(𝒫)
     residuals = M.residuals
 
     for a ∈ 𝒜
         α_a = M.α_tmp
         T_a = T[a]
-        O_a = O[a]
-        nz = nonzeros(T_a)
-        rv = rowvals(T_a)
+        T_nz = nonzeros(T_a)
+        T_rv = rowvals(T_a)
+        O_nz = nonzeros(Oᵀ[a])
+        O_rv = rowvals(Oᵀ[a])
 
         for s ∈ 𝒮
             rsa = R[s,a]
@@ -57,22 +82,34 @@ function update!(𝒫::ModifiedSparseTabular, M::FastInformedBound, Γ, 𝒮, �
             elseif isterminal(𝒫,s)
                 α_a[s] = 0.
             else
-                tmp = 0.0
-                for o ∈ 𝒪
-                    O_ao = @view O_a[:,o] # FIXME: slow sparse indexing for inner O_ao[sp]
-                    Vmax = -Inf
-                    for α′ ∈ Γ
-                        Vb′ = 0.0
-                        for idx ∈ nzrange(T_a, s)
-                            sp = rv[idx]
-                            p = O_ao[sp]*nz[idx]
-                            iszero(p) && continue # α′[sp] may be -Inf, and 0*-Inf is NaN
-                            Vb′ += p*α′[sp]
+                for T_idx ∈ nzrange(T_a, s)
+                    sp = T_rv[T_idx]
+                    for O_idx ∈ nzrange(Oᵀ[a], sp)
+                        p = O_nz[O_idx]*T_nz[T_idx]
+                        iszero(p) && continue # Γ[a′][sp] may be -Inf, and 0*-Inf is NaN
+                        o = O_rv[O_idx]
+                        if !possible[o]
+                            possible[o] = true
+                            push!(possible_obs, o)
                         end
-                        Vb′ > Vmax && (Vmax = Vb′)
+                        for (a′, α′) ∈ enumerate(Γ)
+                            Vo[a′,o] += p*α′[sp]
+                        end
+                    end
+                end
+
+                tmp = 0.0
+                sort!(possible_obs) # so that rounding doesn't depend on the order of the states
+                for o ∈ possible_obs
+                    Vmax = -Inf
+                    for a′ ∈ eachindex(Γ)
+                        Vmax = max(Vmax, Vo[a′,o])
+                        Vo[a′,o] = 0.0
                     end
                     tmp += Vmax
+                    possible[o] = false
                 end
+                empty!(possible_obs)
                 α_a[s] = rsa + γ*tmp
             end
         end
@@ -151,9 +188,9 @@ end
 function POMDPs.solve(sol::FastInformedBound, pomdp::ModifiedSparseTabular)
     S = ordered_states(pomdp)
     A = ordered_actions(pomdp)
-    O = ordered_observations(pomdp)
 
     Γ = initial_alphas(sol, pomdp)
+    cache = FIBCache(pomdp)
     resize!(sol.α_tmp, length(S))
     residuals = resize!(sol.residuals, length(A))
 
@@ -161,7 +198,7 @@ function POMDPs.solve(sol::FastInformedBound, pomdp::ModifiedSparseTabular)
     iter = 0
     res_criterion = <(sol.bel_res)
     while iter < sol.max_iter && time() - t0 < sol.max_time
-        update!(pomdp, sol, Γ, S, A, O)
+        update!(pomdp, sol, Γ, S, A, cache)
         iter += 1
         all(res_criterion,residuals) && break
     end
