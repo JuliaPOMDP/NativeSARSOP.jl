@@ -63,6 +63,37 @@ function intersection_distance(α1, α2, b)
     return dot_sum / sqrt(s)
 end
 
+"""
+Mark vectors in `keep` until the best value at every corner belief is covered. At a corner, all
+probability is on one state, so a vector's value is its entry for that state. A vector is only
+added if it is the best at a corner that no marked vector covers. When vectors tie, the result may
+not be the smallest possible set.
+"""
+function mark_corner_vectors!(keep::BitVector, Γ)
+    corner_values = fill(-Inf, length(first(Γ)))
+    for α in Γ
+        corner_values .= max.(corner_values, α)
+    end
+
+    covered = falses(length(corner_values))
+    for i in findall(keep)
+        covered .|= Γ[i] .== corner_values
+    end
+    for i in findall(!, keep)
+        if any(s -> !covered[s] && Γ[i][s] == corner_values[s], eachindex(covered))
+            keep[i] = true
+            covered .|= Γ[i] .== corner_values
+        end
+    end
+    return keep
+end
+
+"""
+Remove vectors that are not useful at any active belief or corner belief. A vector is kept if it is:
+  - the best vector at an active belief
+  - within `δ` of the best vector at an active belief, measured by `intersection_distance`
+  - the best vector at a corner belief
+"""
 function prune_alpha!(tree::SARSOPTree, δ, eps=0.0)
     Γ = tree.Γ
     B_valid = tree.b[map(!, tree.b_pruned)]
@@ -106,7 +137,12 @@ function prune_alpha!(tree::SARSOPTree, δ, eps=0.0)
         end
     end
 
-    non_dominant_indices = non_dominant_indices[.!keep_non_dom]
+    # Corners come last so that ties go to vectors that are kept anyway
+    keep = dominant_indices_bools
+    keep[non_dominant_indices[keep_non_dom]] .= true
+    mark_corner_vectors!(keep, Γ)
+
+    non_dominant_indices = findall(!, keep)
     # Deleting vectors from the already-checked prefix shrinks it
     n_checked = tree.prune_data.n_strict_checked
     tree.prune_data.n_strict_checked -= count(<=(n_checked), non_dominant_indices)
