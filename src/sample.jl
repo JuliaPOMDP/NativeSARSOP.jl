@@ -9,7 +9,7 @@ function sample_points(sol::SARSOPSolver, tree::SARSOPTree, b_idx::Int, L, U, t,
     tree.b_pruned[b_idx] = false
     if !tree.is_real[b_idx]
         tree.is_real[b_idx] = true
-        push!(tree.real, b_idx)
+        add_real!(tree, b_idx)
     end
 
     tree.is_terminal[b_idx] && return

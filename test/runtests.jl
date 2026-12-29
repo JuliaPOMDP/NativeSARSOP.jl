@@ -26,6 +26,8 @@ include("sparse.jl")
 
 include("bounds.jl")
 
+include("upper_value.jl")
+
 include("sample.jl")
 
 include("updater.jl")
